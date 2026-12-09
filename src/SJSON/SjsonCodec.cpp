@@ -114,10 +114,20 @@ namespace IASLib
             return pNode;
         }
 
+            // A field's name as CObjectNode::fieldName gives it: up to its
+            // first U+0000, if it has one.
         static std::string fieldName( const CObjectNode &object, int nIndex )
         {
-            CString strName = object.fieldName( nIndex );
-            return std::string( (const char *)strName, strName.GetLength() );
+            const std::string &strName = object.fieldNameString( nIndex );
+            size_t nNul = strName.find( '\0' );
+            return ( nNul == std::string::npos ) ? strName : strName.substr( 0, nNul );
+        }
+
+            // Whether field nIndex of each has the same name, as fieldName
+            // gives them, without copying them.
+        static bool sameFieldName( const CObjectNode &a, const CObjectNode &b, int nIndex )
+        {
+            return strcmp( a.fieldNameString( nIndex ).c_str(), b.fieldNameString( nIndex ).c_str() ) == 0;
         }
 
         bool sameValue( const CJsonNode *pA, const CJsonNode *pB )
@@ -129,13 +139,21 @@ namespace IASLib
             {
                 case SJSON_KIND_NULL:   return true;
                 case SJSON_KIND_BOOL:   return pA->booleanValue() == pB->booleanValue();
-                case SJSON_KIND_INT:    return integerText( *pA ) == integerText( *pB );
+                case SJSON_KIND_INT:
+                        // Plain signed integers compare as numbers (their texts
+                        // are equal just when they are); others by their text.
+                    if ( ! pA->isUnsignedLong() && ! pA->isBigInteger() && ! pB->isUnsignedLong() && ! pB->isBigInteger() )
+                        return pA->longValue() == pB->longValue();
+                    return integerText( *pA ) == integerText( *pB );
                 case SJSON_KIND_FLOAT:
                 {
                     double a = pA->doubleValue(), b = pB->doubleValue();
                     return a == b && std::signbit( a ) == std::signbit( b );
                 }
-                case SJSON_KIND_STRING: return stringText( *pA ) == stringText( *pB );
+                case SJSON_KIND_STRING:
+                    if ( ! pA->isBinary() && ! pB->isBinary() )
+                        return pA->textString() == pB->textString();
+                    return stringText( *pA ) == stringText( *pB );
                 case SJSON_KIND_ARRAY:
                 {
                     if ( pA->size() != pB->size() )
@@ -151,7 +169,7 @@ namespace IASLib
                     if ( a.size() != b.size() )
                         return false;
                     for ( int n = 0; n < a.size(); n++ )
-                        if ( fieldName( a, n ) != fieldName( b, n ) || ! sameValue( a.fieldValue( n ), b.fieldValue( n ) ) )
+                        if ( ! sameFieldName( a, b, n ) || ! sameValue( a.fieldValue( n ), b.fieldValue( n ) ) )
                             return false;
                     return true;
                 }
