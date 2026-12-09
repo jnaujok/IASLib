@@ -438,6 +438,22 @@ static void testOneThreadHeap( void )
     CHECK( pAfter != NULL && heap.GetChunkCount() == 1 );
     heap.Release( pAfter, 8 );
 
+        // The inline block calls, and mixing them with Allocate/Release.
+    void *pB1 = heap.AllocateBlock();
+    void *pB2 = heap.AllocateBlock();
+    CHECK( pB1 != NULL && pB2 != NULL && pB1 != pB2 && heap.Owns( pB1 ) && heap.GetBlocksInUse() == 2 );
+    CHECK( heap.GetStatistics().nBytesInUse == 2 * heap.GetBlockSize() );
+    heap.ReleaseBlock( pB2 );
+    CHECK( heap.Allocate( 40 ) == pB2 );
+    heap.Release( pB2, 40 );
+    heap.ReleaseBlock( pB1 );
+    CHECK( heap.GetBlocksInUse() == 0 && heap.GetStatistics().nBytesInUse == 0 );
+    CMemoryFixedHeap shared2( 40, 4 );               // SHARED: the same calls, locked
+    void *pS = shared2.AllocateBlock();
+    CHECK( pS != NULL && shared2.GetBlocksInUse() == 1 );
+    shared2.ReleaseBlock( pS );
+    CHECK( shared2.GetBlocksInUse() == 0 );
+
         // One heap for each thread.
     std::vector<std::thread> threads;
     bool abOk[ 4 ] = { true, true, true, true };

@@ -107,6 +107,34 @@ namespace IASLib
 
             /// SHARED or ONE_THREAD.
             EThreads            GetThreads( void ) const { return m_nThreads; }
+
+                /// One block, as Allocate( GetBlockSize() ) gives, but for a
+                /// ONE_THREAD heap with a free block it is taken inline, with
+                /// no call. Give it back with ReleaseBlock().
+            void               *AllocateBlock( void )
+                                {
+                                    if ( m_nThreads != ONE_THREAD || m_pFree == NULL )
+                                        return Allocate( m_nBlockSize );
+                                    void *pBlock = m_pFree;
+                                    m_pFree = *(void **)pBlock;
+                                    m_nInUse++;
+                                    CountAllocationOneThread( m_nBlockSize );
+                                    return pBlock;
+                                }
+                /// Gives back a block from AllocateBlock() (inline, for a
+                /// ONE_THREAD heap).
+            void                ReleaseBlock( void *pBlock )
+                                {
+                                    if ( m_nThreads != ONE_THREAD || pBlock == NULL )
+                                    {
+                                        Release( pBlock, m_nBlockSize );
+                                        return;
+                                    }
+                                    *(void **)pBlock = m_pFree;
+                                    m_pFree = pBlock;
+                                    m_nInUse--;
+                                    CountReleaseOneThread( m_nBlockSize );
+                                }
             /// The block size (after rounding).
             size_t              GetBlockSize( void ) const { return m_nBlockSize; }
                 /// How many chunks the pool holds.
