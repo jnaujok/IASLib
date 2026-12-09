@@ -25,6 +25,22 @@ namespace IASLib
     {
         std::atomic<unsigned long>              g_ulCurrentID( 0 );
 
+            // IDs are handed to each thread a block at a time, so threads
+            // making objects at once do not all fight over one counter.
+        const unsigned long                     ID_BLOCK = 1024;
+        thread_local unsigned long              t_ulNextID = 0;
+        thread_local unsigned long              t_ulEndID = 0;
+
+        unsigned long NewID( void )
+        {
+            if ( t_ulNextID == t_ulEndID )
+            {
+                t_ulNextID = g_ulCurrentID.fetch_add( ID_BLOCK, std::memory_order_relaxed ) + 1;
+                t_ulEndID = t_ulNextID + ID_BLOCK;
+            }
+            return t_ulNextID++;
+        }
+
         void DefaultAssertHandler( const char *strFile, int nLine, const char *strCondition )
         {
             fprintf( stderr, "Assertion failed: (%s) - %s:%d\n", strCondition, strFile, nLine );
@@ -37,12 +53,12 @@ namespace IASLib
 
     CObject::CObject( void )
     {
-        m_nObjectID = ++g_ulCurrentID;
+        m_nObjectID = NewID();
     }
 
     CObject::CObject( const CObject & )
     {
-        m_nObjectID = ++g_ulCurrentID;
+        m_nObjectID = NewID();
     }
 
     CObject::~CObject( void )

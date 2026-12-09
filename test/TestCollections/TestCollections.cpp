@@ -416,6 +416,49 @@ static void testTList( void )
         CHECK( CCounted::s_nLive == (int)c.Length() );
     }
     CHECK( CCounted::s_nLive == 0 );
+
+        // Nodes from a fixed heap, and splicing.
+    {
+        CMemoryFixedHeap oNodes( TList<CCounted>::NodeSize(), 8, NULL, CMemoryFixedHeap::ONE_THREAD );
+        TList<CCounted> a( &oNodes );
+        TList<CCounted> b( &oNodes );
+
+        CHECK( a.GetNodeManager() == &oNodes );
+        for ( int n = 0; n < 20; n++ )
+            a.AddLast( CCounted( n ) );
+        CHECK( oNodes.GetBlocksInUse() == 20 && CCounted::s_nLive == 20 );
+        b.AddLast( CCounted( 100 ) );
+        b.AddLast( CCounted( 101 ) );
+        TList<CCounted>::iterator itThird = a.begin();
+        ++itThird;
+        ++itThird;
+        a.Splice( itThird, b );                       // relinks: no node made or freed
+        CHECK( b.IsEmpty() && a.Length() == 22 && oNodes.GetBlocksInUse() == 22 );
+        CHECK( a.GetAt( 1 ).nValue == 1 && a.GetAt( 2 ).nValue == 100 && a.GetAt( 3 ).nValue == 101 && a.GetAt( 4 ).nValue == 2 );
+        b.AddLast( CCounted( 7 ) );
+        a.Splice( a.begin(), b );
+        a.Splice( a.end(), b );                       // empty: nothing
+        CHECK( a.GetFirst().nValue == 7 && a.GetLast().nValue == 19 && a.Length() == 23 );
+        std::vector<int> back;
+        for ( TList<CCounted>::iterator r = a.end(); r != a.begin(); )
+            back.push_back( ( *--r ).nValue );
+        CHECK( back.size() == 23 && back[0] == 19 && back[22] == 7 );   // links both ways
+
+        TList<CCounted> copy( a );                    // a copy's nodes come from the same heap
+        CHECK( copy.GetNodeManager() == &oNodes && oNodes.GetBlocksInUse() == 46 && copy == a );
+        TList<CCounted> plain;
+        plain.AddLast( CCounted( -1 ) );
+        CHECK( ! plain.SetNodeManager( &oNodes ) );   // only while empty
+        plain.Splice( plain.end(), copy );            // different homes: values move, nodes don't
+        CHECK( copy.IsEmpty() && plain.Length() == 24 && plain.GetNodeManager() == NULL && oNodes.GetBlocksInUse() == 23 );
+        plain = a;                                    // keeps its own home
+        CHECK( plain.GetNodeManager() == NULL && plain == a && oNodes.GetBlocksInUse() == 23 );
+        a.Clear();
+        CHECK( oNodes.GetBlocksInUse() == 0 && CCounted::s_nLive == 23 );
+        a = std::move( plain );                       // different homes: moved into a's
+        CHECK( plain.IsEmpty() && a.Length() == 23 && oNodes.GetBlocksInUse() == 23 );
+    }
+    CHECK( CCounted::s_nLive == 0 );
 }
 
 static void testTStackQueue( void )

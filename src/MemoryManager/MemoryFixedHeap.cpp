@@ -18,7 +18,7 @@
 
 namespace IASLib
 {
-    CMemoryFixedHeap::CMemoryFixedHeap( size_t nBlockSize, size_t nBlocksPerChunk, CMemoryManager *pFallback )
+    CMemoryFixedHeap::CMemoryFixedHeap( size_t nBlockSize, size_t nBlocksPerChunk, CMemoryManager *pFallback, EThreads nThreads )
     {
             // Big enough to hold the free-list link, and a multiple of 16 so
             // every block is aligned for any type.
@@ -30,6 +30,9 @@ namespace IASLib
         m_pChunks = NULL;
         m_pChunksWithFree = NULL;
         m_nChunks = 0;
+        m_nThreads = nThreads;
+        m_pFree = NULL;
+        m_nInUse = 0;
     }
 
     CMemoryFixedHeap::~CMemoryFixedHeap( void )
@@ -44,6 +47,8 @@ namespace IASLib
         m_mapChunks.clear();
         m_pChunksWithFree = NULL;
         m_nChunks = 0;
+        m_pFree = NULL;
+        m_nInUse = 0;
     }
 
     void CMemoryFixedHeap::LinkWithFree( CMemoryBlock *pChunk )
@@ -134,6 +139,29 @@ namespace IASLib
             return p;
         }
 
+        if ( m_nThreads == ONE_THREAD )
+        {
+                // One free list for the whole heap; a new chunk's blocks go
+                // onto it.
+            if ( m_pFree == NULL )
+            {
+                CMemoryBlock *pNew = NewChunk();
+
+                if ( pNew == NULL )
+                    return NULL;
+                m_pFree = pNew->pFreeList;
+                pNew->pFreeList = NULL;
+                UnlinkWithFree( pNew );
+            }
+
+            void *pBlock = m_pFree;
+
+            m_pFree = *(void **)pBlock;
+            m_nInUse++;
+            CountAllocationOneThread( nSize );
+            return pBlock;
+        }
+
         std::lock_guard<std::mutex> lock( m_mutex );
         CMemoryBlock *pChunk = m_pChunksWithFree;
         if ( pChunk == NULL && ( pChunk = NewChunk() ) == NULL )
@@ -157,6 +185,15 @@ namespace IASLib
         {
             CountRelease( nSize );
             m_pFallback->Release( pMemory, nSize );
+            return;
+        }
+
+        if ( m_nThreads == ONE_THREAD )
+        {
+            *(void **)pMemory = m_pFree;
+            m_pFree = pMemory;
+            m_nInUse--;
+            CountReleaseOneThread( nSize );
             return;
         }
 
@@ -191,6 +228,8 @@ namespace IASLib
     size_t CMemoryFixedHeap::GetBlocksInUse( void ) const
     {
         std::lock_guard<std::mutex> lock( m_mutex );
+        if ( m_nThreads == ONE_THREAD )
+            return m_nInUse;
         size_t nUsed = 0;
         for ( CMemoryBlock *pChunk = m_pChunks; pChunk; pChunk = pChunk->pNextChunk )
             nUsed += pChunk->nUsed;
@@ -200,6 +239,8 @@ namespace IASLib
     size_t CMemoryFixedHeap::GetFreeBlocks( void ) const
     {
         std::lock_guard<std::mutex> lock( m_mutex );
+        if ( m_nThreads == ONE_THREAD )
+            return m_nChunks * m_nBlocksPerChunk - m_nInUse;
         size_t nFree = 0;
         for ( CMemoryBlock *pChunk = m_pChunks; pChunk; pChunk = pChunk->pNextChunk )
             nFree += pChunk->nBlocks - pChunk->nUsed;
@@ -216,6 +257,23 @@ namespace IASLib
     {
         std::lock_guard<std::mutex> lock( m_mutex );
         size_t nFreed = 0;
+        if ( m_nThreads == ONE_THREAD )
+        {
+                // Free blocks of every chunk share one list, so only a heap
+                // with nothing in use can give chunks back.
+            if ( m_nInUse != 0 )
+                return 0;
+            while ( m_pChunks )
+            {
+                CMemoryBlock *pFirst = m_pChunks;
+
+                pFirst->nUsed = 0;
+                FreeChunk( pFirst );
+                nFreed++;
+            }
+            m_pFree = NULL;
+            return nFreed;
+        }
         CMemoryBlock *pChunk = m_pChunks;
         while ( pChunk )
         {

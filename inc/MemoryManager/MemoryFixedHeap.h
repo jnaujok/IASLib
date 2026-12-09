@@ -7,7 +7,8 @@
  * of blocks at a time; allocating and freeing a block are constant time.
  * Requests larger than the block size go to the fallback allocator
  * (malloc() by default). Compact() returns chunks with no blocks in use.
- * Thread-safe.
+ * Thread-safe, or, made for one thread, without a lock: a block then comes
+ * off one free list and goes back on it in a few instructions.
  *
  *	Author: Jeffrey R. Naujok
  *	Created: 2007
@@ -32,7 +33,17 @@ namespace IASLib
         ///
         /// Chunks of blocks come from the fallback allocator; each block
         /// is aligned to 16 bytes. Requests larger than the block size are
-        /// passed straight to the fallback. Thread-safe (one mutex).
+        /// passed straight to the fallback. Thread-safe (one mutex), unless
+        /// made for one thread (ONE_THREAD), which suits a pool each thread
+        /// keeps for itself (a thread_local): Allocate and Release then take
+        /// no lock and Release is constant time, but every call must come
+        /// from that one thread, Release does not check the pointer (Owns()
+        /// can), and Compact() gives chunks back only when no block is in use.
+        ///
+        /// @code
+        /// thread_local CMemoryFixedHeap t_oNodes( TList<CHit>::NodeSize(), 256, NULL, CMemoryFixedHeap::ONE_THREAD );
+        /// TList<CHit> lstHits( &t_oNodes );
+        /// @endcode
         ///
         /// @code
         /// CMemoryFixedHeap heap( sizeof( CNode ), 1024 );
@@ -42,8 +53,19 @@ namespace IASLib
         /// @endcode
     class CMemoryFixedHeap : public CMemoryManager
     {
+        public:
+            /// Who may use the heap.
+            enum EThreads
+            {
+                SHARED,         ///< Any thread: every call takes the heap's lock.
+                ONE_THREAD      ///< One thread only: no lock.
+            };
+
         protected:
             size_t              m_nBlockSize;           ///< Bytes per block (a multiple of 16).
+            EThreads            m_nThreads;             ///< SHARED or ONE_THREAD.
+            void               *m_pFree;                ///< ONE_THREAD: every free block, of any chunk.
+            size_t              m_nInUse;               ///< ONE_THREAD: blocks handed out.
             size_t              m_nBlocksPerChunk;      ///< Blocks in each new chunk.
             CMemoryManager     *m_pFallback;            ///< Supplies chunks and large requests (not owned).
             CMemoryBlock       *m_pChunks;              ///< Every chunk.
@@ -59,7 +81,9 @@ namespace IASLib
                                 /// @param nBlocksPerChunk Blocks in each chunk (0 is treated as 1).
                                 /// @param pFallback       Takes larger requests and supplies the
                                 ///                        chunks (NULL: malloc()). Not owned.
-                                CMemoryFixedHeap( size_t nBlockSize, size_t nBlocksPerChunk = 256, CMemoryManager *pFallback = NULL );
+                                /// @param nThreads        SHARED (any thread, locked) or ONE_THREAD.
+                                CMemoryFixedHeap( size_t nBlockSize, size_t nBlocksPerChunk = 256, CMemoryManager *pFallback = NULL,
+                                                  EThreads nThreads = SHARED );
                                 /// Gives every chunk back, whatever is in use.
             virtual            ~CMemoryFixedHeap( void );
 
@@ -74,13 +98,15 @@ namespace IASLib
                 /// Gives back memory from Allocate().
                 /// A pointer that is not a block of this heap, or a block of a
                 /// chunk with nothing in use, is reported through
-                /// ReportError() and not freed.
+                /// ReportError() and not freed (not checked for ONE_THREAD).
                 /// @param pMemory The memory (NULL does nothing).
                 /// @param nSize   The size it was asked for (decides block or fallback).
             virtual void        Release( void *pMemory, size_t nSize );
             /// "fixed".
             virtual const char *GetName( void ) const { return "fixed"; }
 
+            /// SHARED or ONE_THREAD.
+            EThreads            GetThreads( void ) const { return m_nThreads; }
             /// The block size (after rounding).
             size_t              GetBlockSize( void ) const { return m_nBlockSize; }
                 /// How many chunks the pool holds.
@@ -91,7 +117,8 @@ namespace IASLib
             size_t              GetFreeBlocks( void ) const;
                 /// Whether p is in one of this heap's chunks.
             bool                Owns( const void *p ) const;
-                /// Frees every chunk with no blocks in use.
+                /// Frees every chunk with no blocks in use (for ONE_THREAD, every
+                /// chunk if no block is in use, else none).
                 /// @return How many chunks were freed.
             size_t              Compact( void );
 

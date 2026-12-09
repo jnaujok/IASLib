@@ -7,7 +7,9 @@
  * move (pointers and iterators to them stay valid until they are
  * removed). Finding by index or value walks the list. RemoveFirst(),
  * RemoveLast() and the GetFirst()/GetLast()/GetAt() references throw a
- * CCollectionException when there is no such element.
+ * CCollectionException when there is no such element. A list can take its
+ * nodes from a CMemoryManager (a CMemoryFixedHeap, say) instead of new and
+ * delete, and Splice() moves another list's nodes into it without copying.
  *
  *	Author: Jeffrey R. Naujok
  *	Created: 11/18/2026
@@ -20,8 +22,10 @@
 #define IASLIB_TLIST_H__
 
 #include "TCommon.h"
+#include "../MemoryManager/MemoryManager.h"
 
 #include <initializer_list>
+#include <new>
 #include <iterator>
 
 namespace IASLib
@@ -31,7 +35,10 @@ namespace IASLib
     /// Adding or removing at either end, or at an iterator, takes constant
     /// time, and elements never move: pointers and iterators to an element
     /// stay valid until it is removed. Access by index or value walks the
-    /// list. Each element is a separate heap node owned by the list. Not
+    /// list. Each element is a separate node owned by the list, from new and
+    /// delete or, if the list is given one, from a CMemoryManager: a
+    /// CMemoryFixedHeap of the node size makes adding and removing as cheap
+    /// as a fixed array while the list itself stays a few words. Not
     /// thread-safe.
     ///
     /// @tparam T The element type.
@@ -65,6 +72,7 @@ namespace IASLib
             Node       *m_pFirst;   ///< The first node, or NULL.
             Node       *m_pLast;   ///< The last node, or NULL.
             size_t      m_nLength;   ///< Number of elements.
+            CMemoryManager *m_pNodes;   ///< Where nodes come from (NULL: new and delete). Not owned.
 
         public:
             /// Bidirectional iterator over a list.
@@ -106,24 +114,33 @@ namespace IASLib
 
             DECLARE_OBJECT( TList, CObject )
 
-            TList( void ) : m_pFirst( NULL ), m_pLast( NULL ), m_nLength( 0 ) {}   ///< Makes an empty list.
+            TList( void ) : m_pFirst( NULL ), m_pLast( NULL ), m_nLength( 0 ), m_pNodes( NULL ) {}   ///< Makes an empty list.
+
+            /// Makes an empty list whose nodes come from pNodes (NULL: new and
+            /// delete). pNodes is not owned and must outlive the list's nodes;
+            /// a CMemoryFixedHeap of at least NodeSize() bytes a block suits.
+            explicit TList( CMemoryManager *pNodes ) : m_pFirst( NULL ), m_pLast( NULL ), m_nLength( 0 ), m_pNodes( pNodes ) {}
+
+            /// The bytes a node takes, for sizing a CMemoryFixedHeap.
+            static constexpr size_t NodeSize( void ) { return sizeof( Node ); }
 
             /// Makes a list holding copies of the listed values.
-            TList( std::initializer_list<T> aValues ) : m_pFirst( NULL ), m_pLast( NULL ), m_nLength( 0 )
+            TList( std::initializer_list<T> aValues ) : m_pFirst( NULL ), m_pLast( NULL ), m_nLength( 0 ), m_pNodes( NULL )
             {
                 for ( const T &value : aValues )
                     AddLast( value );
             }
 
-            /// Copies another list.
-            TList( const TList &oSource ) : CObject( oSource ), m_pFirst( NULL ), m_pLast( NULL ), m_nLength( 0 )
+            /// Copies another list. The copy's nodes come from where the source's do.
+            TList( const TList &oSource ) : CObject( oSource ), m_pFirst( NULL ), m_pLast( NULL ), m_nLength( 0 ), m_pNodes( oSource.m_pNodes )
             {
                 for ( const Node *p = oSource.m_pFirst; p != NULL; p = p->pNext )
                     AddLast( p->Value );
             }
 
-            /// Takes over another list's nodes, leaving it empty.
-            TList( TList &&oSource ) : CObject( oSource ), m_pFirst( oSource.m_pFirst ), m_pLast( oSource.m_pLast ), m_nLength( oSource.m_nLength )
+            /// Takes over another list's nodes (and where they come from), leaving it empty.
+            TList( TList &&oSource ) : CObject( oSource ), m_pFirst( oSource.m_pFirst ), m_pLast( oSource.m_pLast ), m_nLength( oSource.m_nLength ),
+                                       m_pNodes( oSource.m_pNodes )
             {
                 oSource.m_pFirst = oSource.m_pLast = NULL;
                 oSource.m_nLength = 0;
@@ -131,34 +148,91 @@ namespace IASLib
 
             virtual ~TList( void ) { Clear(); }   ///< Deletes every node. Pointed-to objects are not deleted.
 
-            /// Replaces the contents with copies of another list's.
+            /// Replaces the contents with copies of another list's. The list's
+            /// nodes still come from where they did.
             TList &operator =( const TList &oSource )
             {
                 if ( this != &oSource )
                 {
-                    TList oCopy( oSource );
-                    Swap( oCopy );
+                    Clear();
+                    for ( const Node *p = oSource.m_pFirst; p != NULL; p = p->pNext )
+                        AddLast( p->Value );
                 }
                 return *this;
             }
 
-            /// Replaces the contents by taking over another list's nodes, leaving it empty.
+            /// Replaces the contents with another list's, leaving it empty: its
+            /// nodes are taken over if they come from where this list's do,
+            /// else its values are moved into nodes of this list's own.
             TList &operator =( TList &&oSource )
             {
                 if ( this != &oSource )
                 {
-                    TList oTaken( std::move( oSource ) );
-                    Swap( oTaken );
+                    Clear();
+                    Splice( end(), oSource );
                 }
                 return *this;
             }
 
-            /// Exchanges the contents of two lists (no copying).
+            /// Exchanges the contents of two lists, and where their nodes come
+            /// from (no copying).
             void Swap( TList &oOther )
             {
                 std::swap( m_pFirst, oOther.m_pFirst );
                 std::swap( m_pLast, oOther.m_pLast );
                 std::swap( m_nLength, oOther.m_nLength );
+                std::swap( m_pNodes, oOther.m_pNodes );
+            }
+
+            /// Where the nodes come from (NULL: new and delete).
+            CMemoryManager *GetNodeManager( void ) const { return m_pNodes; }
+
+            /// Sets where the nodes come from (NULL: new and delete). Only an
+            /// empty list can change: false (and nothing changed) otherwise.
+            bool SetNodeManager( CMemoryManager *pNodes )
+            {
+                if ( m_nLength != 0 )
+                    return false;
+                m_pNodes = pNodes;
+                return true;
+            }
+
+            /// Moves every element of oOther in before an iterator's element
+            /// (at the end, for end()), in order, leaving oOther empty. When
+            /// both lists' nodes come from the same place the nodes are relinked
+            /// (constant time); otherwise each value is moved into a node of
+            /// this list's own.
+            void Splice( const_iterator itBefore, TList &oOther )
+            {
+                if ( &oOther == this || oOther.m_pFirst == NULL )
+                    return;
+
+                Node *pBefore = const_cast<Node *>( itBefore.GetNode() );
+
+                if ( oOther.m_pNodes != m_pNodes )
+                {
+                    while ( oOther.m_pFirst != NULL )
+                        Link( NewNode( oOther.Take( oOther.m_pFirst ) ), pBefore );
+                    return;
+                }
+
+                Node *pFirst = oOther.m_pFirst;
+                Node *pLast = oOther.m_pLast;
+                Node *pAfter = ( pBefore != NULL ) ? pBefore->pPrev : m_pLast;
+
+                pFirst->pPrev = pAfter;
+                pLast->pNext = pBefore;
+                if ( pAfter != NULL )
+                    pAfter->pNext = pFirst;
+                else
+                    m_pFirst = pFirst;
+                if ( pBefore != NULL )
+                    pBefore->pPrev = pLast;
+                else
+                    m_pLast = pLast;
+                m_nLength += oOther.m_nLength;
+                oOther.m_pFirst = oOther.m_pLast = NULL;
+                oOther.m_nLength = 0;
             }
 
             size_t      Length( void ) const { return m_nLength; }   ///< Number of elements.
@@ -170,10 +244,10 @@ namespace IASLib
                 /// @name Adding
             /// The index forms return where the value went.
             ///@{
-            size_t AddFirst( const T &value ) { Link( new Node( value ), m_pFirst ); return 0; }   ///< Adds a copy at the front. @return 0.
-            size_t AddFirst( T &&value ) { Link( new Node( std::move( value ) ), m_pFirst ); return 0; }   ///< Moves a value to the front. @return 0.
-            size_t AddLast( const T &value ) { Link( new Node( value ), NULL ); return m_nLength - 1; }   ///< Adds a copy at the back. @return Its index.
-            size_t AddLast( T &&value ) { Link( new Node( std::move( value ) ), NULL ); return m_nLength - 1; }   ///< Moves a value to the back. @return Its index.
+            size_t AddFirst( const T &value ) { Link( NewNode( value ), m_pFirst ); return 0; }   ///< Adds a copy at the front. @return 0.
+            size_t AddFirst( T &&value ) { Link( NewNode( std::move( value ) ), m_pFirst ); return 0; }   ///< Moves a value to the front. @return 0.
+            size_t AddLast( const T &value ) { Link( NewNode( value ), NULL ); return m_nLength - 1; }   ///< Adds a copy at the back. @return Its index.
+            size_t AddLast( T &&value ) { Link( NewNode( std::move( value ) ), NULL ); return m_nLength - 1; }   ///< Moves a value to the back. @return Its index.
             size_t Push( const T &value ) { return AddLast( value ); }   ///< Same as AddLast().
 
                 /// Inserts before position nIndex (at the end, if past it).
@@ -182,7 +256,7 @@ namespace IASLib
             {
                 if ( nIndex >= m_nLength )
                     return AddLast( value );
-                Link( new Node( value ), NodeAt( nIndex ) );
+                Link( NewNode( value ), NodeAt( nIndex ) );
                 return nIndex;
             }
 
@@ -193,7 +267,7 @@ namespace IASLib
                 Node *pAt = FindNode( existing );
                 if ( pAt == NULL )
                     return false;
-                Link( new Node( value ), pAt );
+                Link( NewNode( value ), pAt );
                 return true;
             }
 
@@ -204,7 +278,7 @@ namespace IASLib
                 Node *pAt = FindNode( existing );
                 if ( pAt == NULL )
                     return false;
-                Link( new Node( value ), pAt->pNext );
+                Link( NewNode( value ), pAt->pNext );
                 return true;
             }
 
@@ -212,7 +286,7 @@ namespace IASLib
                 // returning an iterator to the new element.
             iterator Insert( const_iterator itBefore, const T &value )
             {
-                Node *pNew = new Node( value );
+                Node *pNew = NewNode( value );
                 Link( pNew, const_cast<Node *>( itBefore.GetNode() ) );
                 return iterator( pNew, this );
             }
@@ -333,7 +407,7 @@ namespace IASLib
                 while ( p != NULL )
                 {
                     Node *pNext = p->pNext;
-                    delete p;
+                    FreeNode( p );
                     p = pNext;
                 }
                 m_pFirst = m_pLast = NULL;
@@ -367,6 +441,32 @@ namespace IASLib
             const_iterator  end( void ) const { return const_iterator( NULL, this ); }   ///< Past the last element.
 
         protected:
+                /// A new, unlinked node holding value, from m_pNodes or new.
+            template <class V>
+            Node *NewNode( V &&value )
+            {
+                if ( m_pNodes == NULL )
+                    return new Node( std::forward<V>( value ) );
+
+                void *pMemory = m_pNodes->Allocate( sizeof( Node ), "TList node" );
+
+                if ( pMemory == NULL )
+                    throw std::bad_alloc();
+                return new ( pMemory ) Node( std::forward<V>( value ) );
+            }
+
+                /// Destroys a node and gives its memory back where it came from.
+            void FreeNode( Node *pNode )
+            {
+                if ( m_pNodes == NULL )
+                {
+                    delete pNode;
+                    return;
+                }
+                pNode->~Node();
+                m_pNodes->Release( pNode, sizeof( Node ) );
+            }
+
                 /// Links pNew in before pBefore (at the end if NULL).
             void Link( Node *pNew, Node *pBefore )
             {
@@ -396,7 +496,7 @@ namespace IASLib
                     m_pLast = pNode->pPrev;
                 m_nLength--;
                 T value( std::move( pNode->Value ) );
-                delete pNode;
+                FreeNode( pNode );
                 return value;
             }
 
