@@ -97,6 +97,21 @@ namespace IASLib
         m_nBytesInUse -= nSize;
     }
 
+    void CMemoryManager::CountAllocationOneThread( size_t nSize )
+    {
+        m_nAllocations.store( m_nAllocations.load( std::memory_order_relaxed ) + 1, std::memory_order_relaxed );
+        size_t nInUse = m_nBytesInUse.load( std::memory_order_relaxed ) + nSize;
+        m_nBytesInUse.store( nInUse, std::memory_order_relaxed );
+        if ( nInUse > m_nPeakBytesInUse.load( std::memory_order_relaxed ) )
+            m_nPeakBytesInUse.store( nInUse, std::memory_order_relaxed );
+    }
+
+    void CMemoryManager::CountReleaseOneThread( size_t nSize )
+    {
+        m_nReleases.store( m_nReleases.load( std::memory_order_relaxed ) + 1, std::memory_order_relaxed );
+        m_nBytesInUse.store( m_nBytesInUse.load( std::memory_order_relaxed ) - nSize, std::memory_order_relaxed );
+    }
+
     CMemoryManager &CMemoryManager::Default( void )
     {
         alignas( CDefaultMemoryManager ) static unsigned char s_abyStorage[ sizeof( CDefaultMemoryManager ) ];

@@ -11,6 +11,10 @@ All notable changes to IASLib are recorded here. The format follows
 - **`TList` nodes from a memory manager:** `TList( CMemoryManager *pNodes )` (and `SetNodeManager()` while empty) takes nodes from that manager instead of new and delete; `TList::NodeSize()` gives the size to make a `CMemoryFixedHeap` for. Copies take their nodes from where the source's come from; assignment keeps the list's own.
 - **`TList::Splice()`:** moves every element of another list in before an iterator, relinking the nodes in constant time when both lists' nodes come from the same place (moving the values otherwise).
 - **`CMemoryFixedHeap::ONE_THREAD`:** a fixed-size heap for one thread (a `thread_local`, say) takes no lock, keeps one free list for all its chunks, and gives a block back in constant time; `Compact()` frees its chunks once nothing is in use. The default, `SHARED`, is as before.
+
+### Changed
+
+- **Object IDs come from a per-thread block:** each thread takes 1024 IDs at a time from the shared counter, so threads making `CObject`s at once (a `TList` on every ray of a 16-thread renderer, say) no longer contend on one atomic. IDs stay unique and rise within a thread, but are no longer in creation order across threads.
 - **SJSON** (`inc/SJSON`, `CSjson`): compact binary packets for JSON trees, a C++ port of the [Python sjson library](https://github.com/jnaujok/sjson) and wire-compatible with it (identical bytes for the same document; packets decode in either).
   - Dictionary compression of field names with a NAK exchange, tight number encodings (integers of any size, float32 when exact, float64, decimal digits) and string forms (UUID, interned, LZ4, range coding, hex, ISO-8601, base64).
   - Schemas: JSON Schema (drafts 4 to 2020-12, `$ref` across files) and XSD loaders, Python-identical fingerprints, compiled dictionary files, and the schema-driven encoding that drops field tags and type codes.

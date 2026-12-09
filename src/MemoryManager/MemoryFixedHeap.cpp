@@ -158,7 +158,7 @@ namespace IASLib
 
             m_pFree = *(void **)pBlock;
             m_nInUse++;
-            CountAllocation( nSize );
+            CountAllocationOneThread( nSize );
             return pBlock;
         }
 
@@ -193,7 +193,7 @@ namespace IASLib
             *(void **)pMemory = m_pFree;
             m_pFree = pMemory;
             m_nInUse--;
-            CountRelease( nSize );
+            CountReleaseOneThread( nSize );
             return;
         }
 

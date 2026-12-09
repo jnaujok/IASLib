@@ -114,7 +114,9 @@ namespace IASLib
                                         /// the identity: the ID stays.
             CObject                &operator =( const CObject & ) { return *this; }
 
-                /// The object's ID, unique for the life of the program.
+                /// The object's ID, unique for the life of the program. IDs
+                /// rise within a thread; each thread takes them from a block
+                /// of its own, so they are not in creation order across threads.
             unsigned long           GetID( void ) const { return m_nObjectID; }
 
                 /// Replaces the handler ASSERT() calls.

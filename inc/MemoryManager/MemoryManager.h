@@ -138,6 +138,10 @@ namespace IASLib
             void                CountAllocation( size_t nSize );
                 /// Counts a release of nSize bytes.
             void                CountRelease( size_t nSize );
+                /// The same, for a manager only one thread uses: plain loads
+                /// and stores, no locked instructions.
+            void                CountAllocationOneThread( size_t nSize );
+            void                CountReleaseOneThread( size_t nSize );
 
         private:
             std::atomic<size_t> m_nAllocations;     ///< Allocations ever made.
