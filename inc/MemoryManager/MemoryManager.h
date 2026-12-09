@@ -140,8 +140,19 @@ namespace IASLib
             void                CountRelease( size_t nSize );
                 /// The same, for a manager only one thread uses: plain loads
                 /// and stores, no locked instructions.
-            void                CountAllocationOneThread( size_t nSize );
-            void                CountReleaseOneThread( size_t nSize );
+            void                CountAllocationOneThread( size_t nSize )
+                                {
+                                    m_nAllocations.store( m_nAllocations.load( std::memory_order_relaxed ) + 1, std::memory_order_relaxed );
+                                    size_t nInUse = m_nBytesInUse.load( std::memory_order_relaxed ) + nSize;
+                                    m_nBytesInUse.store( nInUse, std::memory_order_relaxed );
+                                    if ( nInUse > m_nPeakBytesInUse.load( std::memory_order_relaxed ) )
+                                        m_nPeakBytesInUse.store( nInUse, std::memory_order_relaxed );
+                                }
+            void                CountReleaseOneThread( size_t nSize )
+                                {
+                                    m_nReleases.store( m_nReleases.load( std::memory_order_relaxed ) + 1, std::memory_order_relaxed );
+                                    m_nBytesInUse.store( m_nBytesInUse.load( std::memory_order_relaxed ) - nSize, std::memory_order_relaxed );
+                                }
 
         private:
             std::atomic<size_t> m_nAllocations;     ///< Allocations ever made.
