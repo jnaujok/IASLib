@@ -387,9 +387,17 @@ namespace IASLib
         if ( dValue != dValue || dValue > 1.7976931348623157e308 || dValue < -1.7976931348623157e308 )
             return "null";
 
-            // The fewest significant digits that read back the same.
+            // The fewest significant digits that read back the same. A value
+            // that reads back from k <= 15 digits (DBL_DIG) rounds to those same
+            // k digits and zeros at 15, since it lies within half an ulp of
+            // them and 15 digits are coarser than that; so 15 digits with their
+            // trailing zeros dropped (below) are the shortest that read back, and
+            // only a value that needs more tries 16 and 17. The same text as
+            // trying every precision from 1 up, in one to three tries. Subnormal
+            // values carry fewer bits, so for them every precision is tried.
         char achBuffer[ 40 ];
-        for ( int nPrecision = 1; nPrecision <= 17; nPrecision++ )
+        bool bSubnormal = ( dValue != 0.0 && dValue < 2.2250738585072014e-308 && dValue > -2.2250738585072014e-308 );
+        for ( int nPrecision = bSubnormal ? 1 : 15; nPrecision <= 17; nPrecision++ )
         {
             snprintf( achBuffer, sizeof( achBuffer ), "%.*e", nPrecision - 1, dValue );
             if ( strtod( achBuffer, NULL ) == dValue )

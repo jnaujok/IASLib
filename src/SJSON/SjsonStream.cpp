@@ -269,15 +269,21 @@ namespace IASLib
                 m_mapJournal[ strKey ] = std::make_pair( true, it->second );
         }
         std::vector<Value> &aCache = m_mapCaches[ strKey ];
+            // A value the cache holds already moves to the front, as it is:
+            // the same value, so no copy of it is needed.
+        Value pRemembered;
         for ( size_t n = 0; n < aCache.size(); n++ )
         {
             if ( SjsonCodec::sameValue( aCache[ n ].get(), &value ) )
             {
+                pRemembered = aCache[ n ];
                 aCache.erase( aCache.begin() + (long)n );
                 break;
             }
         }
-        aCache.insert( aCache.begin(), Value( value.clone() ) );
+        if ( ! pRemembered )
+            pRemembered.reset( value.clone() );
+        aCache.insert( aCache.begin(), pRemembered );
         if ( aCache.size() > m_nSize )
             aCache.resize( m_nSize );
     }
@@ -298,10 +304,11 @@ namespace IASLib
     void CSjsonStreamState::encode( const std::string &strKey, const CJsonNode &value, const PlainEncoder &plain,
                                     CSjsonDictionary *pDictionary, CSjsonBitWriter &out )
     {
-        std::vector<Value> aCache;
+            // The key's cache, read in place: remember() (which changes it)
+            // comes only after the last use.
+        static const std::vector<Value> s_aNone;
         std::map<std::string, std::vector<Value> >::const_iterator it = m_mapCaches.find( strKey );
-        if ( it != m_mapCaches.end() )
-            aCache = it->second;
+        const std::vector<Value> &aCache = ( it != m_mapCaches.end() ) ? it->second : s_aNone;
         for ( size_t n = 0; n < aCache.size(); n++ )
         {
             if ( SjsonCodec::sameValue( aCache[ n ].get(), &value ) )
@@ -352,10 +359,9 @@ namespace IASLib
 
     CJsonNode *CSjsonStreamState::decode( CSjsonBitReader &in, const std::string &strKey, const PlainDecoder &plain )
     {
-        std::vector<Value> aCache;
+        static const std::vector<Value> s_aNone;
         std::map<std::string, std::vector<Value> >::const_iterator it = m_mapCaches.find( strKey );
-        if ( it != m_mapCaches.end() )
-            aCache = it->second;
+        const std::vector<Value> &aCache = ( it != m_mapCaches.end() ) ? it->second : s_aNone;
         CJsonNode *pValue;
         if ( in.readBool() )
             pValue = cached( aCache, in.readBits( m_nWidth ) ).clone();

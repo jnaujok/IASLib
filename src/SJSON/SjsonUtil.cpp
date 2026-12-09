@@ -204,7 +204,13 @@ namespace IASLib
             if ( dValue == 0.0 )
                 return std::signbit( dValue ) ? "-0.0" : "0.0";
             char szBuffer[ 64 ];
-            for ( int nPrecision = 1; nPrecision <= 17; nPrecision++ )
+                // The fewest digits that read back the same: as in
+                // CJsonNode::formatDouble, a value that reads back from 15
+                // digits or fewer rounds to those digits (and zeros, dropped
+                // below) at 15, so only 15, 16 and 17 need trying, except for
+                // subnormal values, which carry fewer bits.
+            bool bSubnormal = ( dValue < 2.2250738585072014e-308 && dValue > -2.2250738585072014e-308 );
+            for ( int nPrecision = bSubnormal ? 1 : 15; nPrecision <= 17; nPrecision++ )
             {
                     // snprintf and strtod agree on the C locale's decimal point,
                     // whatever it is; only the digits are taken below.
