@@ -69,8 +69,9 @@ It was years later that the movie "Sherlock Holmes", and the TV series of "Sherl
 **Foundations**
 - `CObject` base class with run-time type information and per-class allocation tracking.
 - Memory debugging: buffer overrun and underrun detection, file and line of every allocation and free, and a leak report at shutdown.
+- Fixed-size block heaps (`CMemoryFixedHeap`): shared and locked, or one per thread with no lock (`ONE_THREAD`), where taking and giving back a block is a few instructions.
 - `CString`: shared text with thread-safe copy-on-write, `printf`-checked formatting, and locale-independent numbers.
-- Template collections — `TArray`, `TSortedArray`, `TSparseArray`, `TList`, `TStack`, `TQueue`, `THash` and `TCache` (LRU with expiry) — with range-based `for`, and the classic `CObject` collections built on them.
+- Template collections — `TArray`, `TSortedArray`, `TSparseArray`, `TList`, `TStack`, `TQueue`, `THash` and `TCache` (LRU with expiry) — with range-based `for`, and the classic `CObject` collections built on them. A `TList` can take its nodes from a memory manager (a fixed-size heap, say) and splice another list's nodes in without copying.
 - RFC 9562 UUIDs, the ISAAC random number generator, variants, streams, files and logging.
 - Threads, mutexes, semaphores and thread pools, using Win32 threads on Windows and POSIX threads everywhere else.
 
@@ -336,7 +337,7 @@ std::unique_ptr<CBlockchain> loaded = CBlockchain::FromJsonText( saved, &reason 
 | `TestSocketClasses` | Addresses, the config builder, TCP clients and servers over loopback (both ends' addresses, data, errors, timeouts, non-blocking), UDP, and IPv6 where available |
 | `TestStats` | CHistogram CSV/XML output, CCoverageMap allocation and release, CCPUUsage times |
 | `TestLogging` | The default sink, levels and macros, long messages, `${name}` context expansion, CLogFile across threads, CRotatingLogFile periods, names, rotation and pruning |
-| `TestMemory` | Fixed-size and pooled heaps, the debugging heap (fenceposts, bad frees, leak tracking), and CObjects returning to the allocator they came from |
+| `TestMemory` | Fixed-size heaps (shared and one-thread) and pooled heaps, the debugging heap (fenceposts, bad frees, leak tracking), and CObjects returning to the allocator they came from |
 | `TestResources` | The resource manager: put/get/replace/remove, SHA-256 checks, reopening, folders and names, Compact(), crash and damage handling, read-only use, the LRU cache, threads |
 | `TestResourceManager` | The resource manager: paths, sources by priority (archive and loose files), typed loaders, shared handles, the memory budget, reloading, background loading with main-thread callbacks |
 | `TestDatabase` | The SQLite driver on an in-memory database: statements and bound parameters, cursors (NULLs, blobs, empty results, columns by name), the updatable cursor, transactions, errors, the list of connections |

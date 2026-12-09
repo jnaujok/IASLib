@@ -401,10 +401,81 @@ static void testObjectRouting( void )
 #endif
 }
 
+static void testOneThreadHeap( void )
+{
+    section( "CMemoryFixedHeap, one thread" );
+
+    CMemoryFixedHeap heap( 40, 4, NULL, CMemoryFixedHeap::ONE_THREAD );
+    CHECK( heap.GetThreads() == CMemoryFixedHeap::ONE_THREAD && heap.GetBlockSize() == 48 );
+
+    void *ap[ 10 ];
+    for ( int n = 0; n < 10; n++ )
+    {
+        ap[n] = heap.Allocate( 40 );
+        CHECK( ap[n] != NULL && aligned( ap[n] ) && heap.Owns( ap[n] ) );
+        memset( ap[n], n, 40 );
+    }
+    CHECK( heap.GetChunkCount() == 3 && heap.GetBlocksInUse() == 10 && heap.GetFreeBlocks() == 2 );
+    for ( int n = 0; n < 10; n++ )
+        CHECK( ((unsigned char *)ap[n])[39] == (unsigned char)n );   // no overlap
+
+        // Last freed, first given out, whichever chunk it is in.
+    heap.Release( ap[1], 40 );
+    heap.Release( ap[8], 40 );
+    CHECK( heap.Allocate( 40 ) == ap[8] && heap.Allocate( 40 ) == ap[1] );
+
+    void *pBig = heap.Allocate( 100 );                // still goes to the fallback
+    CHECK( pBig != NULL && ! heap.Owns( pBig ) );
+    heap.Release( pBig, 100 );
+
+    heap.Release( ap[0], 40 );
+    CHECK( heap.Compact() == 0 );                     // blocks still in use
+    for ( int n = 1; n < 10; n++ )
+        heap.Release( ap[n], 40 );
+    CHECK( heap.GetBlocksInUse() == 0 && heap.GetStatistics().nBytesInUse == 0 );
+    CHECK( heap.Compact() == 3 && heap.GetChunkCount() == 0 );
+    void *pAfter = heap.Allocate( 8 );                // and it starts again
+    CHECK( pAfter != NULL && heap.GetChunkCount() == 1 );
+    heap.Release( pAfter, 8 );
+
+        // One heap for each thread.
+    std::vector<std::thread> threads;
+    bool abOk[ 4 ] = { true, true, true, true };
+    for ( int t = 0; t < 4; t++ )
+    {
+        threads.push_back( std::thread( [&abOk, t]() {
+            CMemoryFixedHeap mine( 32, 64, NULL, CMemoryFixedHeap::ONE_THREAD );
+            std::vector<void *> held;
+            for ( int n = 0; n < 20000; n++ )
+            {
+                if ( held.size() < 100 && ( n % 3 ) != 2 )
+                {
+                    void *p = mine.Allocate( 32 );
+                    *(int *)p = n;
+                    held.push_back( p );
+                }
+                else if ( ! held.empty() )
+                {
+                    mine.Release( held.back(), 32 );
+                    held.pop_back();
+                }
+            }
+            abOk[t] = mine.GetBlocksInUse() == held.size();
+            for ( void *p : held )
+                mine.Release( p, 32 );
+            abOk[t] = abOk[t] && mine.GetBlocksInUse() == 0;
+        } ) );
+    }
+    for ( std::thread &th : threads )
+        th.join();
+    CHECK( abOk[0] && abOk[1] && abOk[2] && abOk[3] );
+}
+
 int main( void )
 {
     testDefault();
     testFixedHeap();
+    testOneThreadHeap();
     testPooledHeap();
     testDebugHeap();
     testObjectRouting();
